@@ -55,7 +55,7 @@ Bar UI can change the telemetry settings by opening `grokbar://telemetry`. GrokB
 
 ## How it works
 
-GrokBar runs `grok agent stdio` and asks it for billing once a minute, and again when you open the menu if the last reading is more than 30 seconds old. The CLI stays responsible for sign-in. GrokBar never reads `~/.grok/auth.json` and never refreshes tokens.
+GrokBar runs `grok agent stdio` and asks it for usage (`_x.ai/account/usage`, or `_x.ai/billing` on a Grok CLI from before 2.0) once a minute, and again when you open the menu if the last reading is more than 30 seconds old. The CLI stays responsible for sign-in. GrokBar never reads `~/.grok/auth.json` and never refreshes tokens.
 
 A temporary drop in a percentage has to show up in three readings before the menu or a celebration treats it as real. A window reset, or a change of plan, is accepted on the first reading. A plan change also reseeds the celebration baseline, so a plan upgrade doesn't look like a reset.
 

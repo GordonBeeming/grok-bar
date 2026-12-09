@@ -134,4 +134,29 @@ final class BillingTests: XCTestCase {
     private func decode(_ json: String) throws -> BillingConfigResponse {
         try JSONDecoder().decode(BillingConfigResponse.self, from: Data(json.utf8))
     }
+
+    func testAccountUsageFromGrokBuildKeepsWeeklyCreditID() throws {
+        let output = """
+        {"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1}}
+        {"jsonrpc":"2.0","id":1,"result":{"kind":"planUsage","plan":"Premium","period":"weekly","usedPercent":71.09425785482124,"resetsAtMs":1796866885564,"onDemand":{"mode":"unlimited","usedCents":0},"partialFailure":null}}
+        """
+        let probe = try BillingResponseParser.parse(Data(output.utf8))
+        let billing = try XCTUnwrap(probe.billing)
+        let limits = UsageLimitMapper.limits(from: billing)
+
+        XCTAssertEqual(limits.count, 1)
+        XCTAssertEqual(limits.first?.id, "credits:10080")
+        XCTAssertEqual(limits.first?.name, "Weekly")
+        XCTAssertEqual(limits.first?.windowDurationMinutes, 10_080)
+        XCTAssertEqual(limits.first?.percent ?? 0, 71.094, accuracy: 0.001)
+        XCTAssertEqual(limits.first?.resetsAt?.timeIntervalSince1970 ?? 0, 1_796_866_885.564, accuracy: 0.001)
+        XCTAssertEqual(UsageLimitMapper.planType(from: billing), "Premium")
+    }
+
+    func testUnknownMethodIsReportedForFallback() {
+        let output = #"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}"#
+        XCTAssertThrowsError(try BillingResponseParser.parse(Data(output.utf8))) { error in
+            XCTAssertEqual(error as? BillingProtocolError, .requestFailed(RPCError(code: -32601, message: "Method not found")))
+        }
+    }
 }
