@@ -30,10 +30,13 @@ struct GrokAgentClient: UsageFetching {
 
     func fetchUsage() async throws -> UsageSnapshot {
         let executable = try locator.locate()
-        let data = try await Task.detached(priority: .utility) {
-            try Self.runProbe(executable: executable)
-        }.value
-        let probe = try BillingResponseParser.parse(data)
+        let probe: BillingProbe
+        do {
+            probe = try await Self.probe(executable: executable, method: Self.accountUsageMethod)
+        } catch BillingProtocolError.requestFailed(let error) where error.code == Self.methodNotFound {
+            // A Grok CLI from before 2.0 only has the billing method.
+            probe = try await Self.probe(executable: executable, method: Self.billingMethod)
+        }
         guard let billing = probe.billing else { throw GrokClientError.noUsage }
         let limits = UsageLimitMapper.limits(from: billing)
         guard !limits.isEmpty else { throw GrokClientError.noUsage }
@@ -44,7 +47,19 @@ struct GrokAgentClient: UsageFetching {
         )
     }
 
-    static func runProbe(executable: URL) throws -> Data {
+    static let accountUsageMethod = "_x.ai/account/usage"
+    static let billingMethod = "_x.ai/billing"
+    /// JSON-RPC's "Method not found" code.
+    static let methodNotFound = -32601
+
+    private static func probe(executable: URL, method: String) async throws -> BillingProbe {
+        let data = try await Task.detached(priority: .utility) {
+            try runProbe(executable: executable, method: method)
+        }.value
+        return try BillingResponseParser.parse(data)
+    }
+
+    static func runProbe(executable: URL, method: String) throws -> Data {
         let process = Process()
         let input = Pipe()
         let output = Pipe()
@@ -98,7 +113,7 @@ struct GrokAgentClient: UsageFetching {
         let billing: [String: Any] = [
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "_x.ai/billing",
+            "method": method,
             "params": [:]
         ]
         try write([billing], to: input.fileHandleForWriting)

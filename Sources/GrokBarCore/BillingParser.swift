@@ -55,6 +55,9 @@ public enum BillingResponseParser {
             guard header.id == 1 else { continue }
             if let headerError = header.error {
                 error = headerError
+            } else if let usage = try? decoder.decode(AccountUsageResponse.self, from: Data(line)),
+                      usage.result.kind == AccountUsage.planUsageKind {
+                billing = usage.result.billingResponse
             } else if let response = try? decoder.decode(BillingResponse.self, from: Data(line)) {
                 billing = response.result
             } else {
@@ -75,5 +78,48 @@ public enum BillingResponseParser {
 
     private struct BillingResponse: Decodable {
         let result: BillingConfigResponse
+    }
+
+    private struct AccountUsageResponse: Decodable {
+        let result: AccountUsage
+    }
+}
+
+/// The result of `_x.ai/account/usage`, which replaced `_x.ai/billing` in Grok CLI 2.0
+/// ("Grok Build"). For example:
+/// `{"kind":"planUsage","plan":"Premium","period":"weekly","usedPercent":71.09,"resetsAtMs":1796866885564,
+///   "onDemand":{"mode":"unlimited","usedCents":0}}`
+public struct AccountUsage: Decodable, Sendable, Equatable {
+    public static let planUsageKind = "planUsage"
+
+    public var kind: String?
+    public var plan: String?
+    public var period: String?
+    public var usedPercent: Double?
+    public var resetsAtMs: Double?
+
+    public init(kind: String? = planUsageKind, plan: String? = nil, period: String? = nil, usedPercent: Double? = nil, resetsAtMs: Double? = nil) {
+        self.kind = kind
+        self.plan = plan
+        self.period = period
+        self.usedPercent = usedPercent
+        self.resetsAtMs = resetsAtMs
+    }
+
+    /// The same limit in the billing shape, so `UsageLimitMapper` gives it the `limit.id` the
+    /// billing call gave it (`credits:10080` for a weekly plan) and its history continues.
+    /// The period type carries the window length, because this result has no period start.
+    public var billingResponse: BillingConfigResponse {
+        let end = resetsAtMs.map { Date(timeIntervalSince1970: $0 / 1000) }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let type = period.map { "BILLING_PERIOD_TYPE_\($0.uppercased())" }
+        return BillingConfigResponse(
+            config: BillingConfig(
+                creditUsagePercent: usedPercent,
+                currentPeriod: BillingPeriod(type: type, start: nil, end: end.map { formatter.string(from: $0) })
+            ),
+            subscriptionTier: plan
+        )
     }
 }
